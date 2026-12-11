@@ -1,0 +1,11 @@
+Les fichiers de ce dossier viennent de la base libretro-database (https://github.com/libretro/libretro-database),
+listes No-Intro, licence Creative Commons BY-SA 4.0. Format : EMPREINTE CRC32 <tabulation> nom officiel du jeu.
+NES : empreinte sans les 16 octets d'en-tête. Les jaquettes sont téléchargées par l'app depuis
+https://github.com/libretro-thumbnails (une seule fois, gardées sur la PS4).
+
+Fichier nes-infos.txt : métadonnées libretro-database (metadat : releaseyear, maxusers, genre, developer,
+publisher), même licence CC-BY-SA 4.0. Format : nom No-Intro, année, joueurs, genre, développeur, éditeur
+(tabulations).
+
+Modifications (licence CC BY-SA 4.0) : ces listes ont été converties et filtrées pour Fliperama (format texte simplifié,
+seulement les champs utiles ci-dessus, une console par fichier). Elles restent sous licence CC BY-SA 4.0.

@@ -60,9 +60,9 @@ int main(int argc, char **argv)
     int numImage = 0;
     chargerProfils();
     chargerConsole();
-    // Un vrai retour de jeu NES arrive toujours avec « retour=nes ». Une marque NES sans cet argument = partie
+    // Un vrai retour de jeu (NES, Game Boy…) arrive toujours avec « retour=<console> ». Une marque sans cet argument = partie
     // quittée par le menu PS (appli fermée) : c'est donc un vrai démarrage, avec l'intro.
-    if (retourJeu && !retour && g_console != 0) { LOG("JEUX marque NES sans retour : appli fermee pendant la partie"); retourJeu = false; }
+    if (retourJeu && !retour && g_console != 0) { LOG("JEUX marque de jeu sans retour : appli fermee pendant la partie"); retourJeu = false; }
     if (retourJeu && g_nbProfils > 0 && g_partieConsole >= 0) ajouterPartie(g_profil, g_partieConsole, jeuQuitte, g_partieDebut);   // D5 : temps de jeu
     if (!retour && !retourJeu && g_nbProfils > 0) {
         animationDemarrage(numImage);

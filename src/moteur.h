@@ -28,7 +28,9 @@ static bool chargerImage(Image &img, const char *chemin, int maxW = 0, int maxH 
         ow = (int)(w * e); oh = (int)(h * e); if (ow < 1) ow = 1; if (oh < 1) oh = 1;
     }
     free(img.px);
-    img.px = (uint32_t *)malloc((size_t)ow * oh * 4); img.w = ow; img.h = oh;
+    img.px = (uint32_t *)malloc((size_t)ow * oh * 4);
+    if (!img.px) { img.w = img.h = 0; stbi_image_free(p); return false; }      // mémoire pleine : pas d'image plutôt qu'un plantage
+    img.w = ow; img.h = oh;
     for (int y = 0; y < oh; y++) {
         int y0 = y * h / oh, y1 = (y + 1) * h / oh; if (y1 <= y0) y1 = y0 + 1;
         for (int x = 0; x < ow; x++) {

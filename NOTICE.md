@@ -10,10 +10,11 @@ later version** (SPDX: `GPL-2.0-or-later`). The full text of version 2 is in `LI
 | Composant | Utilisation | Licence |
 |---|---|---|
 | [FCEUmm (libretro-fceumm)](https://github.com/libretro/libretro-fceumm) | cœur d'émulation NES, compilé dans `nes.bin` | GPL-2.0 (texte dans `LICENSE`) |
+| [Gambatte (gambatte-libretro)](https://github.com/libretro/gambatte-libretro) | cœur d'émulation Game Boy / Game Boy Color, compilé dans `gb.bin` | GPL-2.0 (texte dans `LICENSE`) |
 | [miniz](https://github.com/richgel999/miniz) 3.1.2 | lecture des `.zip`, calcul CRC32 | MIT |
 | [stb_image](https://github.com/nothings/stb) (fourni avec OpenOrbis) | lecture des jaquettes PNG/JPG | domaine public / MIT |
 | Police Gontserrat (dérivée de Montserrat) | textes de l'interface, `assets/fonts` | SIL Open Font License 1.1 (`assets/fonts/OFL.txt`) |
-| [libretro-database](https://github.com/libretro/libretro-database) (listes No-Intro et metadat) | `db/nes.txt`, `db/nes-infos.txt` : noms officiels, année, genre, éditeur | CC BY-SA 4.0 (voir `db/SOURCES.txt`) |
+| [libretro-database](https://github.com/libretro/libretro-database) (listes No-Intro et metadat) | `db/nes*.txt`, `db/gb*.txt`, `db/gbc*.txt` : noms officiels, année, genre, éditeur | CC BY-SA 4.0 (voir `db/SOURCES.txt`) |
 | [libretro-thumbnails](https://github.com/libretro-thumbnails) | jaquettes téléchargées par l'appli, jamais incluses dans ce dépôt | selon chaque dépôt |
 | [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) | outils de compilation ; le paquet reçoit ses modules vides `libc.prx` / `libSceFios2.prx` et `right.sprx` (fabriqués par OpenOrbis, marqués « OPENORBIS-HOMEBREW », aucun fichier Sony) | GPL-3.0 |
 

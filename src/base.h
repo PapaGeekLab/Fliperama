@@ -52,6 +52,8 @@ struct EntreeBase { uint32_t crc; const char *nom; };
 struct EntreeNom { char cle[96]; const char *nom; };
 static EntreeBase *g_base = NULL;  static int g_baseN = 0;
 static EntreeNom *g_noms = NULL;   static int g_nomsN = 0;
+static char *g_baseTexte = NULL;   // le texte du fichier : les noms pointent dedans
+static uint32_t g_baseSignature = 0; // empreinte du fichier de base : si elle change (mise à jour), on refait tout
 
 static int compCrc(const void *a, const void *b)
 { uint32_t x = ((const EntreeBase *)a)->crc, y = ((const EntreeBase *)b)->crc; return x < y ? -1 : x > y; }
@@ -60,11 +62,14 @@ static int compCle(const void *a, const void *b) { return strcmp(((const EntreeN
 static bool chargerBase(const char *console)
 {
     char fichier[96]; snprintf(fichier, sizeof fichier, "/app0/db/%s.txt", console);
+    free(g_base); free(g_noms); free(g_baseTexte);          // base de la console précédente
+    g_base = NULL; g_noms = NULL; g_baseTexte = NULL; g_baseN = g_nomsN = 0;
     FILE *f = fopen(fichier, "rb");
     if (!f) { LOG("BASE introuvable : %s", fichier); return false; }
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-    char *texte = (char *)malloc(n + 1);
+    char *texte = (char *)malloc(n + 1); g_baseTexte = texte;
     fread(texte, 1, n, f); texte[n] = 0; fclose(f);
+    g_baseSignature = (uint32_t)mz_crc32(MZ_CRC32_INIT, (const uint8_t *)texte, n);
     int lignes = 0; for (long i = 0; i < n; i++) if (texte[i] == '\n') lignes++;
     g_base = (EntreeBase *)malloc(sizeof(EntreeBase) * (lignes + 1));
     g_noms = (EntreeNom *)malloc(sizeof(EntreeNom) * (lignes + 1));
@@ -113,9 +118,50 @@ static uint8_t *lireJeu(const char *chemin, size_t *n)
         FILE *f = fopen(chemin, "rb"); if (!f) return NULL;
         fseek(f, 0, SEEK_END); *n = ftell(f); fseek(f, 0, SEEK_SET);
         if (*n > 128u * 1024 * 1024) { fclose(f); return NULL; }        // trop gros pour une cartouche
-        data = (uint8_t *)malloc(*n); fread(data, 1, *n, f); fclose(f);
+        data = (uint8_t *)malloc(*n);
+        if (!data) { fclose(f); LOG("C3 memoire insuffisante pour %s (%u octets)", chemin, (unsigned)*n); *n = 0; return NULL; }
+        if (fread(data, 1, *n, f) != *n) { free(data); data = NULL; *n = 0; }
+        fclose(f);
     }
     return data;
+}
+
+// ---------- Gros jeux (GBA…) : empreinte calculée par morceaux, sans charger tout le jeu en mémoire ----------
+// Renvoie false si le jeu est petit : on le lit alors en entier (lireJeu), ce qui permet les variantes d'en-tête.
+// Pour un .zip, l'empreinte (CRC32) est déjà écrite dans l'archive : rien à décompresser.
+static const size_t SEUIL_GROS_JEU = 1024 * 1024;
+static bool empreinteParMorceaux(const char *chemin, uint32_t *brut, uint32_t *sans512, bool *a512)
+{
+    *a512 = false;
+    size_t l = strlen(chemin);
+    if (l > 4 && strcasecmp(chemin + l - 4, ".zip") == 0) {
+        mz_zip_archive zip; memset(&zip, 0, sizeof zip);
+        if (!mz_zip_reader_init_file(&zip, chemin, 0)) return false;
+        bool gros = false;
+        for (int i = 0; i < (int)mz_zip_reader_get_num_files(&zip); i++) {
+            if (mz_zip_reader_is_file_a_directory(&zip, i)) continue;
+            mz_zip_archive_file_stat st;
+            if (mz_zip_reader_file_stat(&zip, i, &st) && st.m_uncomp_size > SEUIL_GROS_JEU) { *brut = st.m_crc32; gros = true; }
+            break;                                                      // premier fichier seulement, comme lireJeu
+        }
+        mz_zip_reader_end(&zip);
+        return gros;
+    }
+    FILE *f = fopen(chemin, "rb"); if (!f) return false;
+    fseek(f, 0, SEEK_END); size_t n = ftell(f); fseek(f, 0, SEEK_SET);
+    if (n <= SEUIL_GROS_JEU) { fclose(f); return false; }
+    static uint8_t buf[64 * 1024];                                      // un seul fil de reconnaissance à la fois
+    uint32_t c = MZ_CRC32_INIT, c512 = MZ_CRC32_INIT;
+    size_t lu = 0, k;
+    while ((k = fread(buf, 1, sizeof buf, f)) > 0) {
+        c = (uint32_t)mz_crc32(c, buf, k);
+        if (lu + k > 512) { size_t debut = lu < 512 ? 512 - lu : 0; c512 = (uint32_t)mz_crc32(c512, buf + debut, k - debut); }
+        lu += k;
+    }
+    fclose(f);
+    if (lu != n) return false;
+    *brut = c; *sans512 = c512; *a512 = n % 1024 == 512;
+    return true;
 }
 
 static uint32_t crc(const uint8_t *d, size_t n) { return (uint32_t)mz_crc32(MZ_CRC32_INIT, d, n); }
@@ -163,9 +209,83 @@ struct InfoJeu { volatile int etat; char nom[160]; char jaquette[320]; bool parN
 static InfoJeu g_info[2048];
 static volatile int g_infoFaits = 0, g_parNom = 0;
 static volatile int g_jaqTelechargees = 0, g_jaqErreurs = 0, g_dernierCodeHttp = 0;
+static int g_recoConsole = -1;            // console dont g_info contient les résultats
+static volatile int g_recoStop = 0;       // demande au fil de s'arrêter (changement de console)
+static bool infoReconnue(int i) { return g_recoConsole == g_console && estLibretro(g_console) && g_info[i].etat == 1; }
 
 struct Travail { int nb; char console[16]; char dossier[128]; char noms[2048][160]; };   // copie : la liste peut changer
 static Travail g_travail;
+
+// ---------- Mémoire de la reconnaissance : un fichier par console (covers/<console>/reconnus.txt) ----------
+// Une ligne par jeu : fichier, taille, date, état, par le nom, nom officiel. Un jeu dont la taille et la date
+// n'ont pas changé n'est pas relu. Tout est refait si la base de noms change (mise à jour) ou si FORMAT_MEMOIRE change.
+static const int FORMAT_MEMOIRE = 1;
+struct Souvenir { char fichier[160]; long long taille, date; int etat; int parNom; char nom[160]; };
+static Souvenir g_souv[2048]; static int g_souvN = 0;
+static int compSouvenir(const void *a, const void *b) { return strcmp(((const Souvenir *)a)->fichier, ((const Souvenir *)b)->fichier); }
+
+static void cheminMemoire(const char *console, char *out, size_t n) { snprintf(out, n, DOSSIER_DATA "/covers/%s/reconnus.txt", console); }
+
+static void chargerMemoire(const char *console)
+{
+    g_souvN = 0;
+    char chemin[200]; cheminMemoire(console, chemin, sizeof chemin);
+    FILE *f = fopen(chemin, "rb"); if (!f) { LOG("C3 %s : pas encore de memoire de reconnaissance", console); return; }
+    static char ligne[512];
+    unsigned format = 0, sig = 0;
+    if (!fgets(ligne, sizeof ligne, f) || sscanf(ligne, "MEMOIRE %u %x", &format, &sig) != 2
+        || (int)format != FORMAT_MEMOIRE || sig != g_baseSignature) {
+        fclose(f); LOG("C3 %s : memoire perimee (base mise a jour), tout est refait", console); return;
+    }
+    while (g_souvN < 2048 && fgets(ligne, sizeof ligne, f)) {
+        char *champ[6]; int k = 0; char *p = ligne;
+        size_t l = strlen(p); while (l && (p[l - 1] == '\n' || p[l - 1] == '\r')) p[--l] = 0;
+        while (k < 6) { champ[k++] = p; if (k == 6) break; p = strchr(p, '\t'); if (!p) break; *p++ = 0; }
+        if (k < 6) continue;
+        Souvenir &s = g_souv[g_souvN];
+        snprintf(s.fichier, sizeof s.fichier, "%s", champ[0]);
+        s.taille = strtoll(champ[1], NULL, 10); s.date = strtoll(champ[2], NULL, 10);
+        s.etat = atoi(champ[3]); s.parNom = atoi(champ[4]);
+        snprintf(s.nom, sizeof s.nom, "%s", champ[5]);
+        if (s.etat == 1 || s.etat == 2) g_souvN++;
+    }
+    fclose(f);
+    qsort(g_souv, g_souvN, sizeof(Souvenir), compSouvenir);
+    LOG("C3 %s : %d jeux deja reconnus en memoire", console, g_souvN);
+}
+
+static const Souvenir *chercherSouvenir(const char *fichier, long long taille, long long date)
+{
+    Souvenir cle; snprintf(cle.fichier, sizeof cle.fichier, "%s", fichier);
+    const Souvenir *s = (const Souvenir *)bsearch(&cle, g_souv, g_souvN, sizeof(Souvenir), compSouvenir);
+    return s && s->taille == taille && s->date == date ? s : NULL;
+}
+
+// Écrit d'abord dans un fichier temporaire, puis le renomme : un arrêt brutal ne laisse jamais un fichier à moitié écrit.
+static void ecrireMemoire(const char *console, const long long *taille, const long long *date)
+{
+    char chemin[200], tmp[210]; cheminMemoire(console, chemin, sizeof chemin);
+    snprintf(tmp, sizeof tmp, "%s.tmp", chemin);
+    FILE *f = fopen(tmp, "wb"); if (!f) { LOG("C3 %s : impossible d'ecrire la memoire", console); return; }
+    fprintf(f, "MEMOIRE %d %08X\n", FORMAT_MEMOIRE, g_baseSignature);
+    int n = 0;
+    for (int i = 0; i < g_travail.nb; i++) {
+        const InfoJeu &inf = g_info[i];
+        if (strchr(g_travail.noms[i], '\t') || strchr(g_travail.noms[i], '\n')) continue;
+        if (inf.etat != 1 && inf.etat != 2) {                       // pas encore vu (arrêt en route) : on garde l'ancien souvenir
+            Souvenir cle; snprintf(cle.fichier, sizeof cle.fichier, "%s", g_travail.noms[i]);
+            const Souvenir *s = (const Souvenir *)bsearch(&cle, g_souv, g_souvN, sizeof(Souvenir), compSouvenir);
+            if (s) { fprintf(f, "%s\t%lld\t%lld\t%d\t%d\t%s\n", s->fichier, s->taille, s->date, s->etat, s->parNom, s->nom); n++; }
+            continue;
+        }
+        fprintf(f, "%s\t%lld\t%lld\t%d\t%d\t%s\n", g_travail.noms[i], taille[i], date[i], inf.etat, inf.parNom ? 1 : 0,
+                inf.etat == 1 ? inf.nom : "-");
+        n++;
+    }
+    bool ok = fclose(f) == 0;
+    if (ok) { remove(chemin); ok = rename(tmp, chemin) == 0; }
+    LOG("C3 %s : memoire ecrite (%d jeux)%s", console, n, ok ? "" : " ECHEC");
+}
 
 static void *filReconnaissance(void *)
 {
@@ -174,15 +294,36 @@ static void *filReconnaissance(void *)
     mkdir(DOSSIER_DATA "/covers", 0777);
     snprintf(dossierJaq, sizeof dossierJaq, DOSSIER_DATA "/covers/%s", c);
     mkdir(dossierJaq, 0777);
-    for (int i = 0; i < g_travail.nb; i++) {
+    static long long s_taille[2048], s_date[2048];
+    int dejaConnus = 0;
+    for (int i = 0; i < g_travail.nb && !g_recoStop; i++) {
         InfoJeu &inf = g_info[i];
         const char *fichierJeu = g_travail.noms[i];
         char chemin[400]; snprintf(chemin, sizeof chemin, "%s/%s", g_travail.dossier, fichierJeu);
-        size_t n = 0; uint32_t brut = 0;
-        uint8_t *d = lireJeu(chemin, &n);
-        const char *nom = d ? reconnaitre(c, d, n, &brut) : NULL;
-        free(d);
-        if (!nom && (nom = chercherParNom(fichierJeu))) { inf.parNom = true; g_parNom++; }
+        uint32_t brut = 0, sans512 = 0; bool a512 = false;
+        const char *nom = NULL;
+        struct stat stJeu;
+        if (stat(chemin, &stJeu) == 0) { s_taille[i] = (long long)stJeu.st_size; s_date[i] = (long long)stJeu.st_mtime; }
+        else { s_taille[i] = -1; s_date[i] = -1; }
+        const Souvenir *sv = s_taille[i] >= 0 ? chercherSouvenir(fichierJeu, s_taille[i], s_date[i]) : NULL;
+        if (sv) {
+            dejaConnus++;
+            inf.parNom = sv->parNom != 0; if (inf.parNom) g_parNom++;
+            if (sv->etat == 2) { inf.etat = 2; g_infoFaits++; continue; }
+            nom = sv->nom;
+        } else
+        // gros jeu : par morceaux (sauf Mega Drive, dont le format .smd entrelacé doit être lu en entier)
+        if (strcmp(c, "megadrive") != 0 && empreinteParMorceaux(chemin, &brut, &sans512, &a512)) {
+            nom = chercherCrc(brut);
+            if (!nom && a512) nom = chercherCrc(sans512);                 // en-tête de copieur
+        } else {
+            size_t n = 0;
+            uint8_t *d = lireJeu(chemin, &n);
+            nom = d ? reconnaitre(c, d, n, &brut) : NULL;
+            free(d);
+        }
+        if (!sv && !nom && (nom = chercherParNom(fichierJeu))) { inf.parNom = true; g_parNom++; }
+        if (!sv && i < 40) LOG("C3 jeu %d : %s -> %s", i + 1, fichierJeu, nom ? nom : "(inconnu)");
         if (!nom) { inf.etat = 2; LOG("C3 %s : %08X inconnu", fichierJeu, brut); g_infoFaits++; continue; }
         snprintf(inf.nom, sizeof inf.nom, "%s", nom);
         char fichier[200]; nomFichierJaquette(nom, fichier, sizeof fichier);
@@ -195,27 +336,41 @@ static void *filReconnaissance(void *)
             encoderUrl(fichier, enc, sizeof enc);
             snprintf(url, sizeof url, "https://raw.githubusercontent.com/libretro-thumbnails/%s/master/Named_Boxarts/%s.png",
                      depotJaquettes(c), enc);
+            LOG("C3 jaquette %d/%d : %s", i + 1, g_travail.nb, fichier);
             int code = httpTelecharger(url, inf.jaquette);
             g_dernierCodeHttp = code;
+            LOG("C3 jaquette %d : code %d", i + 1, code);
             if (code == 200) g_jaqTelechargees++;
             else { g_jaqErreurs++; if (code == 404) { FILE *m = fopen(marque, "w"); if (m) fclose(m); } }
         }
         g_infoFaits++;
     }
-    LOG("C3 %s termine : %d jeux, %d par le nom, %d jaquettes telechargees, %d erreurs", c, g_travail.nb, g_parNom,
-        g_jaqTelechargees, g_jaqErreurs);
+    LOG("C3 %s termine : %d jeux (%d deja en memoire), %d par le nom, %d jaquettes telechargees, %d erreurs", c, g_travail.nb,
+        dejaConnus, g_parNom, g_jaqTelechargees, g_jaqErreurs);
+    if (dejaConnus < g_infoFaits) ecrireMemoire(c, s_taille, s_date);   // quelque chose de nouveau à retenir
     return NULL;
 }
 
-static void lancerReconnaissance(const char *console, int nb, const char *dossier)
+// Une fois par console : au changement de console, le fil précédent est arrêté (après le jeu en cours) puis relancé.
+static pthread_t g_recoFil; static bool g_recoActif = false;
+static void lancerReconnaissance(int idConsole, int nb)
 {
-    static bool lance = false;
-    if (lance || nb <= 0) return;
-    if (!chargerBase(console)) return;
-    lance = true;
+    if (idConsole == g_recoConsole || nb <= 0 || !estLibretro(idConsole)) return;
+    if (g_recoActif) { g_recoStop = 1; pthread_join(g_recoFil, NULL); g_recoActif = false; }
+    g_recoStop = 0;
+    g_recoConsole = idConsole;
+    for (int i = 0; i < 2048; i++) { g_info[i].etat = 0; g_info[i].parNom = false; }
+    g_infoFaits = g_parNom = g_jaqTelechargees = g_jaqErreurs = 0;
+    const char *console = CONSOLES[idConsole].id;
+    if (!chargerBase(console)) { for (int i = 0; i < nb; i++) g_info[i].etat = 2; g_infoFaits = nb; return; }
+    chargerMemoire(console);
     g_travail.nb = nb;
     snprintf(g_travail.console, sizeof g_travail.console, "%s", console);
-    snprintf(g_travail.dossier, sizeof g_travail.dossier, "%s", dossier);
+    snprintf(g_travail.dossier, sizeof g_travail.dossier, "%s", CONSOLES[idConsole].dossier);
     for (int i = 0; i < nb; i++) memcpy(g_travail.noms[i], g_jeux[i], sizeof g_travail.noms[i]);
-    pthread_t t; pthread_create(&t, NULL, filReconnaissance, NULL);
+    // pile large : le réseau sécurisé (HTTPS) utilise beaucoup la pile du fil qui télécharge
+    pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 1024 * 1024);
+    g_recoActif = pthread_create(&g_recoFil, &at, filReconnaissance, NULL) == 0;
+    pthread_attr_destroy(&at);
+    LOG("C3 %s : reconnaissance de %d jeux lancee", console, nb);
 }

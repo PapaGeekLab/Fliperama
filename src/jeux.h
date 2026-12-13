@@ -15,10 +15,23 @@
 #include "netlog.h"
 #include "relais.h"
 
-// Consoles de la page « Jeux » (L1 / R1 pour changer)
-struct Console { const char *nom, *dossier; };
-static const Console CONSOLES[] = { { "GameCube", DOSSIER_DATA "/roms/gamecube" }, { "NES", DOSSIER_DATA "/roms/nes" } };
-static const int NB_CONSOLES = 2;
+// Consoles : nom, identifiant (base de jeux, jaquettes), dossier des jeux, programme qui les lance, extensions.
+// Les numéros ne changent jamais (ils sont gardés dans console.txt, favoris.txt, temps.txt…) : on ajoute à la fin.
+struct Console { const char *nom, *id, *dossier, *programme; const char *ext[9]; };
+static const Console CONSOLES[] = {
+    { "GameCube", "gamecube", DOSSIER_DATA "/roms/gamecube", "/app0/dolphin.bin",
+      { ".rvz", ".iso", ".gcm", ".gcz", ".ciso", ".wia", ".wbfs", ".tgc" } },
+    { "NES", "nes", DOSSIER_DATA "/roms/nes", "/app0/nes.bin", { ".nes", ".zip", ".fds", ".unf" } },
+    { "Game Boy", "gb", DOSSIER_DATA "/roms/gb", "/app0/gb.bin", { ".gb", ".zip" } },
+    { "Game Boy Color", "gbc", DOSSIER_DATA "/roms/gbc", "/app0/gb.bin", { ".gbc", ".gb", ".zip" } },
+#if AVEC_GBA
+    { "Game Boy Advance", "gba", DOSSIER_DATA "/roms/gba", "/app0/gba.bin", { ".gba", ".zip" } },
+#endif
+};
+static const int CONSOLE_GBA = AVEC_GBA ? 4 : -1;   // numéro de la Game Boy Advance (-1 : absente)
+static const int NB_CONSOLES = sizeof CONSOLES / sizeof CONSOLES[0];
+// Consoles lancées dans nos programmes libretro (toutes sauf le GameCube, qui passe par Dolphin)
+static bool estLibretro(int c) { return c >= 1 && c < NB_CONSOLES; }
 static int g_console = 0;
 #define DOSSIER_GC CONSOLES[g_console].dossier
 static const char *LAUNCH_TXT   = "/data/DolphinPS4/launch.txt";
@@ -34,22 +47,11 @@ static void poserMarque(const char *fichier)
 static char g_jeux[2048][160];   // noms de fichiers
 static int  g_nbJeux = 0;
 
-static bool extensionGC(const char *nom)
+static bool extensionOk(int console, const char *nom)
 {
-    const char *ext[] = { ".rvz", ".iso", ".gcm", ".gcz", ".ciso", ".wia", ".wbfs", ".tgc" };
     size_t n = strlen(nom);
-    for (const char *e : ext) {
-        size_t m = strlen(e);
-        if (n > m && strcasecmp(nom + n - m, e) == 0) return true;
-    }
-    return false;
-}
-
-static bool extensionNES(const char *nom)
-{
-    const char *ext[] = { ".nes", ".zip", ".fds", ".unf" };
-    size_t n = strlen(nom);
-    for (const char *e : ext) {
+    for (const char *e : CONSOLES[console].ext) {
+        if (!e) break;
         size_t m = strlen(e);
         if (n > m && strcasecmp(nom + n - m, e) == 0) return true;
     }
@@ -63,7 +65,7 @@ static void listerJeux()
     if (!d) { LOG("JEUX dossier %s illisible", DOSSIER_GC); return; }
     struct dirent *e;
     while ((e = readdir(d)) && g_nbJeux < 2048)
-        if (e->d_name[0] != '.' && (g_console == 0 ? extensionGC(e->d_name) : extensionNES(e->d_name)))
+        if (e->d_name[0] != '.' && extensionOk(g_console, e->d_name))
             snprintf(g_jeux[g_nbJeux++], sizeof g_jeux[0], "%s", e->d_name);
     closedir(d);
     // tri alphabétique simple
@@ -117,14 +119,14 @@ static void lancerJeuGC(const char *fichier)
     passerLaMain("/app0/dolphin.bin", ARG_DOLPHIN);
 }
 
-// Test B6 : jeu NES → notre programme /app0/nes.bin (FCEUmm intégré), avec « rom=<chemin> ».
-static void lancerJeuNES(const char *fichier)
+// Jeu d'une console libretro → son programme (/app0/nes.bin, /app0/gb.bin…), avec « rom=<chemin> ».
+static void lancerJeuCoeur(const char *fichier)
 {
     static char arg[320];   // doit rester valide pendant LoadExec
-    snprintf(arg, sizeof arg, "rom=%s/%s", CONSOLES[1].dossier, fichier);
+    snprintf(arg, sizeof arg, "rom=%s/%s", CONSOLES[g_console].dossier, fichier);
     poserMarque(fichier);
-    LOG("JEUX lancement NES : %s", arg);
-    passerLaMain("/app0/nes.bin", arg);
+    LOG("JEUX lancement %s : %s (%s)", CONSOLES[g_console].nom, arg, CONSOLES[g_console].programme);
+    passerLaMain(CONSOLES[g_console].programme, arg);
 }
 
 // La console choisie est gardée dans un fichier, pour revenir dessus après une partie.
@@ -134,19 +136,19 @@ static void chargerConsole()
         int c = 0; if (fscanf(f, "%d", &c) == 1 && c >= 0 && c < NB_CONSOLES) g_console = c; fclose(f);
     }
 #if !AVEC_GAMECUBE
-    g_console = 1;                  // seulement la NES dans cette version
+    if (g_console == 0) g_console = 1;      // pas de GameCube dans cette version
 #endif
 }
 static void changerConsole(int sens)
 {
-    g_console = (g_console + sens + NB_CONSOLES) % NB_CONSOLES;
+    do g_console = (g_console + sens + NB_CONSOLES) % NB_CONSOLES; while (!AVEC_GAMECUBE && g_console == 0);
     if (FILE *f = fopen(DOSSIER_DATA "/console.txt", "w")) { fprintf(f, "%d\n", g_console); fclose(f); }
     listerJeux();
 }
 
 static void lancerJeu(const char *fichier)
 {
-    if (g_console == 0) lancerJeuGC(fichier); else lancerJeuNES(fichier);
+    if (g_console == 0) lancerJeuGC(fichier); else lancerJeuCoeur(fichier);
 }
 
 // Au démarrage de l'interface :

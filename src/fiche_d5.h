@@ -239,9 +239,8 @@ static void preparerEtoile() { if (!g_etoile.px) spritePixel(g_etoile, SPRITE_ET
 // Renvoie true si on a appuyé sur X (jouer), false pour Rond (retour). Triangle : favori oui / non.
 static bool ficheJeu(int &frame, int sel)
 {
-    static const char *NOMS_DB[] = { "", "nes" };
-    if (g_console == 1) chargerInfos(NOMS_DB[1]);
-    const InfosJeu *inf = g_console == 1 && g_info[sel].etat == 1 ? infosDe(g_info[sel].nom) : NULL;
+    if (estLibretro(g_console)) chargerInfos(CONSOLES[g_console].id);
+    const InfosJeu *inf = infoReconnue(sel) ? infosDe(g_info[sel].nom) : NULL;
     const Partie *p = g_nbProfils ? partieDe(g_profil, g_console, g_jeux[sel]) : NULL;
     char nom[200]; nomDuJeu(sel, nom, sizeof nom);
     uint32_t col = couleurConsole(g_console);
@@ -256,7 +255,7 @@ static bool ficheJeu(int &frame, int sel)
     if (inf && inf->genre[0]) snprintf(lignes[nb++], 200, "Genre : %s", genreFr(inf->genre));
     if (inf && inf->dev[0]) snprintf(lignes[nb++], 200, "Développeur : %s", inf->dev);
     if (inf && inf->editeur[0]) snprintf(lignes[nb++], 200, "Éditeur : %s", inf->editeur);
-    if (!nb) snprintf(lignes[nb++], 200, g_console == 1 ? "Pas encore d'informations sur ce jeu" : "Informations GameCube : à venir");
+    if (!nb) snprintf(lignes[nb++], 200, estLibretro(g_console) ? "Pas encore d'informations sur ce jeu" : "Informations GameCube : à venir");
 
     char temps[3][200]; int nt = 0;
     const char *qui = g_nbProfils ? g_profils[g_profil].nom : "";

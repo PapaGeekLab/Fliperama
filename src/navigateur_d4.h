@@ -31,7 +31,7 @@ static void nettoyerNom(const char *s, char *out, size_t n)
 static void nomDuJeu(int i, char *out, size_t n)
 {
     char brut[200];
-    if (g_console == 1 && g_info[i].etat == 1) snprintf(brut, sizeof brut, "%s", g_info[i].nom);
+    if (infoReconnue(i)) snprintf(brut, sizeof brut, "%s", g_info[i].nom);
     else nomAffiche(g_jeux[i], brut, sizeof brut);
     nettoyerNom(brut, out, n);
     if (!out[0]) snprintf(out, n, "%s", brut);
@@ -82,7 +82,9 @@ static void fabriquerRemplacement(Image &im, int console, const char *nom)
 {
     uint32_t col = couleurConsole(console);
     free(im.px);
-    im.w = JW; im.h = JH; im.px = (uint32_t *)malloc(JW * JH * 4);
+    im.px = (uint32_t *)malloc(JW * JH * 4);
+    if (!im.px) { im.w = im.h = 0; LOG("D4 memoire pleine : pas de jaquette de remplacement"); return; }
+    im.w = JW; im.h = JH;
     for (int y = 0; y < JH; y++) {
         uint32_t c = melanger(assombrir(col, 22), assombrir(col, 55), y * 256 / JH);
         for (int x = 0; x < JW; x++) im.px[y * JW + x] = 0xFF000000u | c;
@@ -125,6 +127,16 @@ static pthread_cond_t g_jaqCond = PTHREAD_COND_INITIALIZER;
 static int g_jaqSel = 0;   // position choisie dans la vue (le fil sert d'abord les plus proches)
 static int distanceVue(int jeu) { int p = jeu >= 0 && jeu < 2048 ? g_posVue[jeu] : -1; return p < 0 ? 1 << 19 : abs(p - g_jaqSel); }
 
+// Diagnostic : mémoire libre du programme (journal), pour comprendre les plantages au défilé des jeux
+extern "C" int32_t memFlexDispo(size_t *) __asm__("sceKernelAvailableFlexibleMemorySize");
+static void logMemoire(const char *ou)
+{
+    size_t flex = 0; int r = memFlexDispo(&flex);
+    size_t lo = 0, hi = 1024;                                   // plus gros bloc obtenu par malloc, en Mo (recherche par moitiés)
+    while (lo < hi) { size_t m = (lo + hi + 1) / 2; void *p = malloc(m << 20); if (p) { free(p); lo = m; } else hi = m - 1; }
+    LOG("MEM %s : flexible libre %u Mo (%x), plus gros bloc %u Mo", ou, (unsigned)(flex >> 20), r, (unsigned)lo);
+}
+
 static void *filJaquettes(void *)
 {
     for (;;) {
@@ -141,10 +153,12 @@ static void *filJaquettes(void *)
         Jaq &j = g_jaqs[k];
         Image tmp;
         static int nbFaites = 0;
-        if (nbFaites < 3) LOG("D4 jaquette %d : %s", j.jeu, j.chemin[0] ? j.chemin : "(remplacement)");
+        LOG("D4 jaquette %d : %s", j.jeu, j.chemin[0] ? j.chemin : "(remplacement)");
         bool ok = j.chemin[0] && chargerImage(tmp, j.chemin, JW, JH);
-        if (!ok) fabriquerRemplacement(tmp, j.console, j.nom);
-        if (nbFaites++ < 3) LOG("D4 jaquette %d prete (%dx%d)", j.jeu, tmp.w, tmp.h);
+        if (!ok) { LOG("D4 jaquette %d : remplacement pour %s", j.jeu, j.nom); fabriquerRemplacement(tmp, j.console, j.nom); }
+        nbFaites++;
+        LOG("D4 jaquette %d prete (%dx%d)", j.jeu, tmp.w, tmp.h);
+        logMemoire("jaquette");
         j.remplacement = !ok;
         j.im = tmp;
         __sync_synchronize();
@@ -166,7 +180,7 @@ static void jaquettesInit()
 
 static const Image *jaquette(int i)
 {
-    for (Jaq &j : g_jaqs) if (j.etat == 2 && j.console == g_console && j.jeu == i) return &j.im;
+    for (Jaq &j : g_jaqs) if (j.etat == 2 && j.console == g_console && j.jeu == i) return j.im.px ? &j.im : NULL;
     return NULL;
 }
 
@@ -176,8 +190,8 @@ static void demanderJaquettes(int sel, int avant, int apres)
     g_jaqSel = sel;
     // une jaquette de remplacement faite avant la reconnaissance du jeu est refaite ensuite
     for (Jaq &j : g_jaqs)
-        if (j.etat == 2 && j.remplacement && j.console == 1 && j.infoEtat == 0 && g_console == 1 && g_info[j.jeu].etat != 0)
-            { free(j.im.px); j.im.px = NULL; j.etat = 0; }
+        if (j.etat == 2 && j.remplacement && j.console == g_console && j.infoEtat == 0 && g_recoConsole == g_console && g_info[j.jeu].etat != 0)
+            { LOG("D4 jaquette %d refaite (jeu reconnu)", j.jeu); free(j.im.px); j.im.px = NULL; j.etat = 0; }
     bool reveil = false;
     for (int d = 0; d <= (avant > apres ? avant : apres); d++)
         for (int s = 0; s < 2; s++) {
@@ -199,9 +213,9 @@ static void demanderJaquettes(int sel, int avant, int apres)
             if (libre < 0) continue;
             Jaq &j = g_jaqs[libre];
             j.console = g_console; j.jeu = i;
-            j.infoEtat = g_console == 1 ? g_info[i].etat : 2;
+            j.infoEtat = !estLibretro(g_console) ? 2 : g_recoConsole == g_console ? g_info[i].etat : 0;
             nomDuJeu(i, j.nom, sizeof j.nom);
-            snprintf(j.chemin, sizeof j.chemin, "%s", g_console == 1 && g_info[i].etat == 1 ? g_info[i].jaquette : "");
+            snprintf(j.chemin, sizeof j.chemin, "%s", infoReconnue(i) ? g_info[i].jaquette : "");
             pthread_mutex_lock(&g_jaqMtx); j.etat = 1; pthread_mutex_unlock(&g_jaqMtx);
             reveil = true;
         }
@@ -221,12 +235,12 @@ static void dessinerJaquetteCadre(int i, int x, int y, int w, int h, int op, boo
 }
 
 // ---------- Boîte 3D ----------
-static Image g_tranche[2], g_dos[2];
+static Image g_tranche[NB_CONSOLES], g_dos[NB_CONSOLES];
 static void preparerBoite()
 {
     static bool fait = false; if (fait) return; fait = true;
     LOG("D4 preparation de la boite 3D");
-    for (int c = 0; c < 2; c++) {
+    for (int c = 0; c < NB_CONSOLES; c++) {
         uint32_t col = couleurConsole(c);
         Image &t = g_tranche[c]; t.w = 16; t.h = 128; t.px = (uint32_t *)malloc(16 * 128 * 4);
         for (int y = 0; y < 128; y++) for (int x = 0; x < 16; x++) {
@@ -483,7 +497,19 @@ static void changerMode()
 static void nomSousJaquette(int jeu, int y, Police &pol = g_pMoyen)
 {
     char nom[200]; nomDuJeu(jeu, nom, sizeof nom);
-    if (largeurTexte(pol, nom) > W - 120) { nomSousJaquette(jeu, y, g_pMoyen); return; }
+    // titre trop long : police moyenne, puis petite, puis coupé avec « … » (jamais d'appel sans fin)
+    if (largeurTexte(pol, nom) > W - 120 && &pol != &g_pMoyen) { nomSousJaquette(jeu, y, g_pMoyen); return; }
+    if (largeurTexte(pol, nom) > W - 120 && &pol == &g_pMoyen) {
+        if (largeurTexte(g_pPetit, nom) <= W - 120) { texteCentre(g_pPetit, nom, y, 0xFFFFFF); return; }
+        size_t c = strlen(nom);
+        while (c > 0 && largeurTexte(g_pPetit, nom) > W - 160) {
+            do c--; while (c > 0 && (nom[c] & 0xC0) == 0x80);           // ne pas couper une lettre accentuée
+            nom[c] = 0;
+        }
+        strcat(nom, "…");
+        texteCentre(g_pPetit, nom, y, 0xFFFFFF);
+        return;
+    }
     texteCentre(pol, nom, y, 0xFFFFFF);
     if (g_fav[jeu]) image(g_etoile, W / 2 - largeurTexte(pol, nom) / 2 - 48, y - 32, 33, 33);
 }
@@ -613,7 +639,7 @@ static int navigateurJeux(int &frame, const char *message, const char *jeuQuitte
             fabriquerTitrePixel(tConsole, nomPixelConsole(g_console), PAL_OR);
             consoleTitre = g_console;
         }
-        if (g_console == 1) lancerReconnaissance("nes", g_nbJeux, CONSOLES[1].dossier);   // une seule fois, en fond
+        lancerReconnaissance(g_console, g_nbJeux);   // une fois par console, en fond
         OrbisPadData pd; scePadReadState(g_pad, &pd);
         uint32_t now = pd.buttons, appui = now & ~prev; prev = now;
         const uint32_t AVANT = ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_LEFT, APRES = ORBIS_PAD_BUTTON_DOWN | ORBIS_PAD_BUTTON_RIGHT;
@@ -733,7 +759,7 @@ static int navigateurJeux(int &frame, const char *message, const char *jeuQuitte
             texteCentre(g_pPetit, t, g_mode == MODE_LISTE ? 960 : 950, 0x9AA0C0);
         }
         if (msgT > 0) { msgT--; texteCentre(g_pPetit, msg, H - 100, erreurT ? 0xFF9080 : 0xFFD080, msgT > 30 ? 256 : msgT * 8); }
-        else if (g_console == 1 && g_infoFaits < g_nbJeux) {
+        else if (estLibretro(g_console) && g_recoConsole == g_console && g_infoFaits < g_nbJeux) {
             char t[128]; snprintf(t, sizeof t, "Recherche des jaquettes : %d / %d jeux", g_infoFaits, g_nbJeux);
             texteCentre(g_pPetit, t, H - 100, 0x9AA0C0);
         }

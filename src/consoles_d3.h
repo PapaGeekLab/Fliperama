@@ -11,8 +11,8 @@ struct CarteConsole { const char *nom; int console; uint32_t couleur; int dessin
 static const CarteConsole CARTES[] = {
     { "NES", 1, 0xD03030, 0 },              { "GAMECUBE", AVEC_GAMECUBE ? 0 : -1, 0x6A4FB8, 1 },
     { "SUPER NINTENDO", -1, 0x8C74D0, 2 },  { "NINTENDO 64", -1, 0x2E9A48, 2 },
-    { "GAME BOY", -1, 0x8BAC0F, 2 },        { "GAME BOY COLOR", -1, 0x2F9BD8, 2 },
-    { "GAME BOY ADVANCE", -1, 0x5A48C0, 2 },{ "MASTER SYSTEM", -1, 0xC83A3A, 2 },
+    { "GAME BOY", 2, 0x8BAC0F, 2 },         { "GAME BOY COLOR", 3, 0x2F9BD8, 2 },
+    { "GAME BOY ADVANCE", CONSOLE_GBA, 0x5A48C0, 2 },{ "MASTER SYSTEM", -1, 0xC83A3A, 2 },
     { "MEGA DRIVE", -1, 0x5A5A6A, 2 },      { "GAME GEAR", -1, 0x3E4A5A, 2 },
     { "PC ENGINE", -1, 0xE4E4EA, 2 },
 };
@@ -28,7 +28,7 @@ static int compterJeux(int console)
     if (!d) return 0;
     int n = 0; struct dirent *e;
     while ((e = readdir(d)))
-        if (e->d_name[0] != '.' && (console == 0 ? extensionGC(e->d_name) : extensionNES(e->d_name))) n++;
+        if (e->d_name[0] != '.' && extensionOk(console, e->d_name)) n++;
     closedir(d);
     return n;
 }

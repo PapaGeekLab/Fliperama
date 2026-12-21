@@ -2,6 +2,8 @@
 
 **Fliperama** est une interface rétro-gaming « tout-en-un » pour PS4 en homebrew : on choisit son profil, sa console, puis son jeu dans un carrousel de jaquettes, et le jeu se lance dans un émulateur intégré.
 
+<p align="center"><img src="docs/demo.gif" alt="Démo de Fliperama : écran titre, choix du profil, choix de la console" width="640"></p>
+
 Consoles prises en charge : **NES** (cœur FCEUmm), **Game Boy** et **Game Boy Color** (cœur Gambatte, depuis la v01.50). D'autres consoles viendront dans des mises à jour.
 
 > 🇬🇧 *Fliperama is an all-in-one retro-gaming front-end for homebrew-enabled PS4 consoles. Pick a profile, a console, then a game from a cover carousel; it runs in a built-in emulator. Supported: NES (FCEUmm core), Game Boy and Game Boy Color (Gambatte core, since v01.50). English summary at the end.*

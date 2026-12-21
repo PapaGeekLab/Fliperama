@@ -59,6 +59,12 @@ Puis :
 
 Le paquet est créé dans `build\out`.
 
+## Signaler un problème
+
+Un bug, une idée, une console qui manque ? Ouvrez une [issue](https://github.com/PapaGeekLab/Fliperama/issues) en décrivant la version de Fliperama, la console émulée et ce qui se passe. **Ne joignez jamais de jeu ni de lien vers un jeu.**
+
+Le journal du projet : [papageeklab.com](https://papageeklab.com).
+
 ## Licence
 
 Fliperama est un logiciel libre sous licence **GPL-2.0-or-later** (voir `LICENSE`). Les composants tiers et leurs licences sont listés dans `NOTICE.md`.
@@ -73,4 +79,5 @@ Fliperama n'est ni lié à Sony Interactive Entertainment ni à Nintendo, ni app
 - Install the `.pkg`, launch once, then copy your games to `/data/fliperama/roms/nes` (`.nes`/`.zip`), `roms/gb` (`.gb`/`.zip`) or `roms/gbc` (`.gbc`/`.zip`).
 - Features: player profiles, favourites, recents, play time, three browsing views, on-screen keyboard search, game info sheets, kid mode with parent-approved games and a 4-button parental code, original menu music and colour themes.
 - Build: Windows + OpenOrbis toolchain + LLVM; put FCEUmm, Gambatte and miniz in `externe/` (see above), then run `.\build.ps1`.
+- Bugs and ideas: open an [issue](https://github.com/PapaGeekLab/Fliperama/issues) (never attach or link a game).
 - License: GPL-2.0-or-later. Third-party notices in `NOTICE.md`. Not affiliated with or endorsed by Sony Interactive Entertainment or Nintendo. In-game battery saves are not kept yet when you quit a game (planned).
